@@ -217,7 +217,7 @@ function interfaceHarness(dependencies = {}) {
   const document = { addEventListener(type, handler) { if (type === 'submit') submits.push(handler); } };
   const Factory = runInNewContext(readFileSync(new URL('../../web/test/ids-interface.js', import.meta.url), 'utf8') + '\nUDPSIdsInterface;', {
     document, AbortController, queueMicrotask, File, CSS: { escape: value => value },
-    FormData: class { constructor(form) { this.form = form; } get(name) { return this.form.values[name]; } },
+    FormData: class { constructor(form) { this.form = form; } get(name) { return this.form.values[name]; } getAll(name) { const value = this.form.values[name]; return value === undefined ? [] : Array.isArray(value) ? value : [value]; } },
     UDPSProjectFiles: { save: project => JSON.stringify(project.raw) }
   });
   state.api = Factory({ dialog, showDialog, getProject: () => state.project, complete: (raw, mode) => state.completed.push({ raw, mode }),
@@ -291,6 +291,51 @@ const firstId = 'spec:0/requirement:0';
 async function parsed(xml, fileName = 'source.ids') {
   return ids.prepareDocument(await readIds(xml, { fileName, DOMParser, XMLSerializer }), { auditRequired: false });
 }
+
+test('conditional IDS can become a new workbook through one explicit grouped review', async () => {
+  const xml = XML.replace('</entity>', '</entity><attribute><name><simpleValue>ObjectType</simpleValue></name><value><simpleValue>DoorType</simpleValue></value></attribute>');
+  const prepared = await parsed(xml);
+  assert.equal(prepared.proposals.filter(item => item.eligible).length, 0);
+  const h = interfaceHarness({ prepareIdsFile: async () => prepared });
+  h.api.startNew('Voorwaardelijk werkblad'); h.submit(); await turn();
+  assert.match(h.html, /Werkblad maken.*0 regels/);
+  assert.match(h.html, /data-action="ids-conditions"/);
+  h.api.actions['ids-conditions']();
+  assert.equal(h.form.id, 'ids-conditions-form');
+  assert.match(h.html, /ObjectType/);
+  assert.match(h.html, /name="ids-condition-group" value="spec:0"/);
+  assert.doesNotMatch(h.html, /name="ids-condition-group"[^>]*checked/);
+  h.form.values['ids-condition-group'] = ['spec:0'];
+  h.form.values.acknowledgeScope = 'on';
+  h.submit();
+  assert.equal(h.form.id, 'ids-project-form');
+  assert.match(h.html, /name="ids-project-name" value="Voorwaardelijk werkblad"/);
+  assert.match(h.html, /Werkblad maken.*1 regel/);
+  h.submit();
+  assert.equal(h.completed.length, 1);
+  assert.equal(h.completed[0].mode, 'new');
+  assert.equal(h.completed[0].raw.source, 'Voorwaardelijk werkblad');
+  assert.equal(h.completed[0].raw.rows.length, 1);
+  assert.equal(h.completed[0].raw.rows[0].Revit_parameter, '');
+  assert.equal(h.completed[0].raw.idsImports[0].decisions[firstId].acknowledgeScope, true);
+  assert.equal(h.completed[0].raw.idsImports[0].xml, xml);
+});
+
+test('group review cannot be used after close, in source mode, or with failed XSD', async () => {
+  for (const invalid of [false, true]) {
+    const prepared = ids.prepareDocument(fixture(), { audit: invalid ? { status: 'invalid', issues: [] } : validAudit() });
+    const h = interfaceHarness({ prepareIdsFile: async () => prepared });
+    h.api.startNew('Bounded'); h.submit(); await turn();
+    const before = h.writes.length;
+    if (!invalid) h.manager = true;
+    h.api.actions['ids-conditions']();
+    assert.equal(h.writes.length, before);
+    h.close();
+    h.api.actions['ids-conditions']();
+    assert.equal(h.writes.length, before);
+    assert.equal(h.completed.length, 0);
+  }
+});
 
 test('revision bridge identifies modified and removed requirements without changing existing rows or reusing their choices', async () => {
   const specification = XML.slice(XML.indexOf('<specification name='), XML.indexOf('</specifications>'));

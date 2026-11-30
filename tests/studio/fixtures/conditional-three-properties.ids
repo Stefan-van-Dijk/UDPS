@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+<info><title>Public conditional acceptance fixture</title></info>
+<specifications><specification identifier="CONDITIONAL-DOOR-001" name="Conditional door properties" ifcVersion="IFC4">
+<applicability minOccurs="1" maxOccurs="unbounded"><entity><name><simpleValue>IFCDOOR</simpleValue></name></entity><attribute><name><simpleValue>ObjectType</simpleValue></name><value><simpleValue>TEST_OBJECT</simpleValue></value></attribute></applicability>
+<requirements>
+<property dataType="IFCLABEL"><propertySet><simpleValue>Pset_PublicAcceptance</simpleValue></propertySet><baseName><simpleValue>Reference</simpleValue></baseName></property>
+<property dataType="IFCLABEL"><propertySet><simpleValue>Pset_PublicAcceptance</simpleValue></propertySet><baseName><simpleValue>Status</simpleValue></baseName></property>
+<property dataType="IFCLABEL"><propertySet><simpleValue>Pset_PublicAcceptance</simpleValue></propertySet><baseName><xs:restriction base="xs:string"><xs:pattern value="Test_[A-Za-z]+"/></xs:restriction></baseName></property>
+</requirements></specification></specifications></ids>

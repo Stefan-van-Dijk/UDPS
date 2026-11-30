@@ -113,6 +113,16 @@
 .ids-attention { margin: 10px 0; padding: 9px 11px; background: var(--issue-background); border-left: 2px solid var(--issue-border); font-size: 12px; }
 .ids-attention strong { color: var(--warn); font-weight: 500; }
 .ids-attention p { font-size: 12px; margin: 4px 0 0; }
+.ids-attention .button { margin-top: 9px; }
+.ids-condition-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 16px 0 8px; font-size: 12px; color: var(--muted); }
+.ids-condition-groups { max-height: min(330px, 38vh); overflow: auto; border-block: 1px solid var(--line); }
+.ids-condition-group { padding: 9px 4px; border-bottom: 1px solid var(--line); }
+.ids-condition-group:last-child { border-bottom: 0; }
+.ids-condition-group .ids-ack { margin: 0; }
+.ids-condition-group small { display: block; margin-top: 4px; color: var(--muted); }
+.ids-condition-group details { margin-left: 24px; }
+.ids-condition-group .ids-source-xml { max-height: 200px; }
+.ids-dialog .dialog-actions { position: sticky; bottom: -1px; z-index: 1; background: var(--surface, #fff); padding-bottom: 8px; }
 .ids-property-list { margin-top: 12px; }
 .ids-property-list summary, .ids-source-info summary { width: fit-content; cursor: pointer; padding: 6px 0; color: var(--selection-ink); font-size: 12px; }
 .ids-proposals { max-height: 290px; overflow: auto; border-block: 1px solid var(--line); }

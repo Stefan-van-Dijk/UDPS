@@ -1,5 +1,29 @@
 # UDPS Studio in de testsubmap
 
+## Correctie: nieuw project uit een voorwaardelijke IDS
+
+Een geldige IDS met uitsluitend voorwaardelijke eigenschapseisen kon in de
+Studio praktisch niet worden gebruikt: alle eisen vroegen een losse beoordeling
+en `Werkblad maken` bleef uitgeschakeld. De eerdere eenvoudige importproef
+dekte deze gebruikersroute onvoldoende af.
+
+De import biedt nu **Voorwaarden beoordelen**. Kies de toepassingsgroepen,
+bekijk hun bronvoorwaarden en bevestig expliciet welke voorwaarden afzonderlijk
+worden gecontroleerd. Waardebeperkingen en optionele eigenschappen houden hun
+eigen keuze. Bruikbare eisen worden daarna geselecteerd; concrete namen,
+IFC-doelen en datatypes die nog een keuze vragen worden niet verzonnen en staan
+bovenaan. Je kunt de geselecteerde eisen als nieuw werkblad openen; de overige
+eisen blijven in de volledige bron bewaard.
+
+Bron: Sites v37, commit `047e7865062dd8827c785183c2af07308ecd5738`.
+510 repositorytests slagen, zonder overgeslagen tests. De publieke synthetische
+regressieproef staat in `tests/studio/fixtures/conditional-three-properties.ids`.
+In de echte desktoppreview is ook een representatieve IDS met 419 voorwaardelijke
+eisen getest: 415 geselecteerde eisen, vier naamkeuzes apart; nieuw werkblad
+daadwerkelijk geopend, JSON gedownload en na herladen heropend. De volledige XML,
+bronkeuzes en lege Revit-namen bleven behouden. Privébron en downloads worden niet
+gepubliceerd. De oorspronkelijke hoofdapp blijft bytegelijk.
+
 De Studio staat onder `web/test/`. De bestaande app onder `web/` blijft behouden. `studio-root-baseline.json` bevat SHA256-hashes van alle 47 oorspronkelijke webbestanden uit commit `9a05876a33ab8d37543a393a8843f7c623c4ffc8`; de isolatietest controleert hun bytes en weigert extra rootbestanden buiten `web/test/`.
 
 Start lokaal met `npm start` en open `http://localhost:8080/test/`. De submap is herkenbaar als **Testversie**. Dit voegt geen publicatie of wijziging aan de bestaande rootroute toe.

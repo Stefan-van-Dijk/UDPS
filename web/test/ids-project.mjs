@@ -39,6 +39,62 @@ export function proposalsFor(prepared, decisions = {}) {
   }));
 }
 
+/** Review the original scope once per specification, without widening it to a
+ * manually chosen target or treating a restricted name as a literal name. */
+export function idsConditionGroups(prepared, decisions = {}) {
+  const document = documentOf(prepared);
+  const source = proposalsFor(prepared);
+  const current = new Map(proposalsFor(prepared, decisions).map(item => [item.id, item]));
+  const bySpecification = Map.groupBy(source.filter(item => item.kind === 'property'), item => item.specificationId);
+  return document.specifications.filter(specification => bySpecification.has(specification.id)).map(specification => {
+    const properties = bySpecification.get(specification.id);
+    return {
+      id: specification.id,
+      name: specification.name || 'Specificatie',
+      entities: [...new Set(properties.flatMap(item => item.entities))],
+      applicabilityXml: specification.applicabilityXml || (specification.applicability || []).map(item => item.xml || '').join('\n'),
+      requirementIds: properties.map(item => item.id),
+      count: properties.length,
+      conditional: properties.some(item => item.conditions.conditional),
+      conditionalCount: properties.filter(item => item.conditions.conditional).length,
+      valueConstrainedCount: properties.filter(item => item.values.constrained).length,
+      optionalCount: properties.filter(item => item.cardinality === 'optional').length,
+      eligibleCount: properties.filter(item => current.get(item.id)?.eligible).length,
+      requirements: properties.map(item => ({ id: item.id, property: item.property, xml: item.xml || '' }))
+    };
+  });
+}
+
+/** Explicit acknowledgement changes only the selected specifications' property
+ * decisions. The planner still owns eligibility and all remaining exceptions. */
+export function reviewIdsConditionGroups(prepared, {
+  groupIds, decisions = {}, acknowledgeScope = false, acknowledgeValues = false, includeOptional = false
+} = {}) {
+  if (!idsMappingsAllowed(prepared)) throw new Error('De lokale XSD-controle is niet geslaagd. Bewaar deze IDS alleen als bron.');
+  const groups = idsConditionGroups(prepared, decisions);
+  const selected = groupIds instanceof Set ? [...groupIds] : groupIds;
+  const known = new Set(groups.map(group => group.id));
+  if (!Array.isArray(selected) || !selected.length || selected.some(id => typeof id !== 'string' || !known.has(id))) {
+    throw new Error('Kies een bestaande IDS-toepassingsgroep.');
+  }
+  const ids = new Set(groups.filter(group => selected.includes(group.id)).flatMap(group => group.requirementIds));
+  const next = structuredClone(decisions);
+  for (const item of proposalsFor(prepared, decisions)) {
+    if (!ids.has(item.id) || item.kind !== 'property' || item.cardinality === 'prohibited') continue;
+    const choice = { ...next[item.id] };
+    if (acknowledgeScope === true && item.conditions.conditional) choice.acknowledgeScope = true;
+    if (acknowledgeValues === true && item.values.constrained) choice.acknowledgeValues = true;
+    if (includeOptional === true && item.cardinality === 'optional') choice.includeOptional = true;
+    if (Object.keys(choice).length) next[item.id] = choice;
+  }
+  const reviewed = proposalsFor(prepared, next).filter(item => ids.has(item.id) && item.kind === 'property');
+  return {
+    decisions: next,
+    selectedIds: reviewed.filter(item => item.eligible).map(item => item.id),
+    pendingIds: reviewed.filter(item => !item.eligible).map(item => item.id)
+  };
+}
+
 function countsFor(document, proposals) {
   return {
     specifications: document.specifications.length,
