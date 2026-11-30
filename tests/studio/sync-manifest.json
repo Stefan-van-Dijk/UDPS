@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "Sites/tests",
-  "sourceCommit": "d998e5511903e2a428cf115aaef239a88f2af53a",
+  "sourceCommit": "047e7865062dd8827c785183c2af07308ecd5738",
   "sourceTestsDirty": false,
   "excluded": [
     "studio-werkblad-model.test.cjs"
@@ -13,9 +13,14 @@
       "sha256": "e261e48ddb4af91b1de6061a34aa0545cec1b19a7efc9aafca69d77d6983ea43"
     },
     {
+      "file": "fixtures/conditional-three-properties.ids",
+      "sourceSha256": "be1c7e5a21228a4c8052d460c48a5f21d672a7bd3a47e57ec2dcff3047b3c785",
+      "sha256": "be1c7e5a21228a4c8052d460c48a5f21d672a7bd3a47e57ec2dcff3047b3c785"
+    },
+    {
       "file": "ids-project.test.mjs",
-      "sourceSha256": "980d3bfa7a98bbdfe910e88e10115cdb56837dfe4c72ab970c6b7639a941f3d5",
-      "sha256": "b83fda28e8008388246a7f7cae8bc5d6d6aae57c3e0cec6a547f05079aabf7d0"
+      "sourceSha256": "835632bc7f5c921e75e30fb10abbb961d676e96391bef11c486655e649f115b6",
+      "sha256": "4cd9ff6cb55d3963fd3e2b98e816d5339ccfc6f19e6f6d980e1847f64a157d02"
     },
     {
       "file": "ifc-entity-catalog.test.cjs",
@@ -44,8 +49,8 @@
     },
     {
       "file": "studio-ids-integration.test.mjs",
-      "sourceSha256": "4240f946fbf7ea5c8ff6b579ba02e5a1010f10af34b7aab63fb902e9924a1857",
-      "sha256": "4d329ad92bc65514f7ee7ed6c5c138adf60dafd0ab15c8f69bb541e72bc847ef"
+      "sourceSha256": "24e5b976e89f7d6c703ed81ab99f2553e34dcdd2a9f4d6f93bc01609a82ae9d2",
+      "sha256": "0f515d8e8a9fc824b2ee0a7b2c2b99811bb8e4cea34bbbd5a46ac47187dd5e10"
     },
     {
       "file": "studio-project-files.test.cjs",

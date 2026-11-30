@@ -4,9 +4,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import {
-  prepareIdsFile, prepareSavedIdsSource, proposalsFor, createIdsProject, IDS_CATALOG, IDS_ENTITY_CODES, IDS_DATA_TYPES
+  prepareIdsFile, prepareSavedIdsSource, prepareDocument, proposalsFor, createIdsProject, idsConditionGroups, reviewIdsConditionGroups, IDS_CATALOG, IDS_ENTITY_CODES, IDS_DATA_TYPES
 } from '../../web/test/ids-project.mjs';
-import { IDS_MAX_BYTES } from '../../web/test/ids/ids.mjs';
+import { IDS_MAX_BYTES, readIds } from '../../web/test/ids/ids.mjs';
+import { DOMParser, XMLSerializer } from '../../web/test/production/vendor/ids-parser/xmldom.js';
 
 const literal = value => ({ kind: 'literal', value, attributes: {}, wrapperAttributes: {} });
 const property = (index, extra = {}) => ({
@@ -313,5 +314,135 @@ test('saved XML reaches the reader unchanged, preserves encoding metadata and ve
     else globalThis.DOMParser = originalParser;
     if (originalSerializer === undefined) delete globalThis.XMLSerializer;
     else globalThis.XMLSerializer = originalSerializer;
+  }
+});
+
+async function conditionalFixture() {
+  const xml = readFileSync(new URL('./fixtures/conditional-three-properties.ids', import.meta.url), 'utf8');
+  const document = await readIds(xml, { fileName: 'conditional-three-properties.ids', DOMParser, XMLSerializer });
+  return prepareDocument(document, { auditRequired: false });
+}
+
+test('condition review groups actual source requirements without inventing restricted names', async () => {
+  const input = await conditionalFixture(), before = structuredClone(input);
+  const groups = idsConditionGroups(input);
+  assert.equal(groups.length, 1);
+  const group = groups[0];
+  assert.equal(group.id, 'spec:0');
+  assert.deepEqual(group.entities, ['IfcDoor']);
+  assert.equal(group.count, 3);
+  assert.equal(group.conditional, true);
+  assert.equal(group.conditionalCount, 3);
+  assert.equal(group.eligibleCount, 0);
+  assert.equal(group.valueConstrainedCount, 0);
+  assert.equal(group.optionalCount, 0);
+  assert.equal(group.requirementIds.length, 3);
+  assert.match(group.applicabilityXml, /TEST_OBJECT/);
+  assert.match(group.requirements[2].xml, /Test_\[A-Za-z\]\+/);
+  assert.equal(group.requirements[2].property, '');
+  assert.deepEqual(input, before);
+
+  const result = reviewIdsConditionGroups(input, { groupIds: [group.id], acknowledgeScope: true });
+  assert.deepEqual(result.selectedIds, ['spec:0/requirement:0', 'spec:0/requirement:1']);
+  assert.deepEqual(result.pendingIds, ['spec:0/requirement:2']);
+  assert.equal(result.decisions['spec:0/requirement:0'].acknowledgeScope, true);
+  assert.equal(result.decisions['spec:0/requirement:2'].property, undefined);
+  assert.equal(result.decisions['spec:0/requirement:0'].revitParameter, undefined);
+  assert.deepEqual(input, before);
+});
+
+test('condition review without an explicit true acknowledgement leaves conditional properties pending', async () => {
+  const input = await conditionalFixture();
+  for (const acknowledgeScope of [undefined, false, 1, 'true']) {
+    const result = reviewIdsConditionGroups(input, { groupIds: ['spec:0'], acknowledgeScope });
+    assert.deepEqual(result.selectedIds, []);
+    assert.equal(result.pendingIds.length, 3);
+    assert.deepEqual(result.decisions, {});
+  }
+});
+
+test('condition review is blocked by failed XSD and rejects unknown scopes atomically', async () => {
+  const input = await conditionalFixture();
+  const decisions = { 'spec:0/requirement:0': { revitParameter: 'Preserved' } };
+  const before = structuredClone(decisions);
+  for (const status of ['invalid', 'unavailable', 'unsupported']) {
+    const blocked = { ...input, auditRequired: true, audit: { status } };
+    assert.throws(() => reviewIdsConditionGroups(blocked, { groupIds: ['spec:0'], decisions, acknowledgeScope: true }), /XSD/);
+  }
+  assert.throws(() => reviewIdsConditionGroups(input, { groupIds: ['spec:0', 'spec:999'], decisions, acknowledgeScope: true }), /toepassingsgroep/);
+  assert.throws(() => reviewIdsConditionGroups(input, { groupIds: [], decisions, acknowledgeScope: true }), /toepassingsgroep/);
+  assert.deepEqual(decisions, before);
+});
+
+test('condition review keeps value, optional and prohibited decisions separate and preserves original requirement XML', async () => {
+  const input = await conditionalFixture();
+  const spec = input.document.specifications[0];
+  const first = spec.requirements[0];
+  first.parameters.value = literal('A');
+  first.xml = '<property><value>Original value A</value></property>';
+  spec.requirements[1].cardinality = 'optional';
+  spec.requirements.push({ ...structuredClone(first), id: 'spec:0/requirement:3', cardinality: 'prohibited' });
+  const [group] = idsConditionGroups(input);
+  assert.equal(group.optionalCount, 1);
+  assert.equal(group.valueConstrainedCount, 2);
+  assert.match(group.requirements[0].xml, /Original value A/);
+  const scoped = reviewIdsConditionGroups(input, { groupIds: ['spec:0'], acknowledgeScope: true });
+  assert.deepEqual(scoped.selectedIds, []);
+  const valued = reviewIdsConditionGroups(input, { groupIds: ['spec:0'], acknowledgeScope: true, acknowledgeValues: true });
+  assert.deepEqual(valued.selectedIds, ['spec:0/requirement:0']);
+  const optional = reviewIdsConditionGroups(input, { groupIds: ['spec:0'], acknowledgeScope: true, acknowledgeValues: true, includeOptional: true });
+  assert.deepEqual(optional.selectedIds, ['spec:0/requirement:0', 'spec:0/requirement:1']);
+  assert.deepEqual(optional.pendingIds, ['spec:0/requirement:2', 'spec:0/requirement:3']);
+});
+
+test('condition review preserves manual targets and Revit choices and touches only selected property scopes', async () => {
+  const input = await conditionalFixture();
+  const second = structuredClone(input.document.specifications[0]);
+  second.id = 'spec:1';
+  for (const [index, requirement] of second.requirements.entries()) requirement.id = `spec:1/requirement:${index}`;
+  second.requirements.push({ id: 'spec:1/requirement:3', kind: 'material', cardinality: 'required', parameters: { value: literal('Steel') }, attributes: {}, unknown: [] });
+  input.document.specifications.push(second);
+  const decisions = {
+    'spec:0/requirement:0': { revitParameter: 'Keep_Reference', entities: ['IfcWindow'], acknowledgeValues: true },
+    'spec:0/requirement:2': { property: 'Test_Manual', dataType: 'Text', revitParameter: 'Keep_Manual' },
+    'spec:1/requirement:0': { revitParameter: 'Keep_Other' }
+  };
+  const before = structuredClone(decisions), inputBefore = structuredClone(input);
+  const [group] = idsConditionGroups(input, decisions);
+  assert.deepEqual(group.entities, ['IfcDoor'], 'source entities must not become manual target choices');
+  const result = reviewIdsConditionGroups(input, { groupIds: new Set(['spec:0']), decisions, acknowledgeScope: true });
+  assert.equal(result.selectedIds.length, 3);
+  assert.deepEqual(result.decisions['spec:0/requirement:0'].entities, ['IfcWindow']);
+  assert.equal(result.decisions['spec:0/requirement:0'].revitParameter, 'Keep_Reference');
+  assert.equal(result.decisions['spec:0/requirement:2'].property, 'Test_Manual');
+  assert.equal(result.decisions['spec:0/requirement:2'].dataType, 'Text');
+  assert.deepEqual(result.decisions['spec:1/requirement:0'], decisions['spec:1/requirement:0']);
+  assert.equal(result.decisions['spec:1/requirement:3'], undefined);
+  assert.deepEqual(decisions, before);
+  assert.deepEqual(input, inputBefore);
+});
+
+test('scope review never supplies unknown IFC targets or datatypes and strict true flags cannot be implied', async () => {
+  const input = await conditionalFixture();
+  input.document.specifications[0].applicability[0].parameters.name = literal('IFCUNKNOWNFORTEST');
+  input.document.specifications[0].requirements[0].attributes.dataType = 'IFCUNKNOWNFORTEST';
+  const result = reviewIdsConditionGroups(input, { groupIds: ['spec:0'], acknowledgeScope: true, acknowledgeValues: true, includeOptional: true });
+  assert.deepEqual(result.selectedIds, []);
+  assert.equal(result.pendingIds.length, 3);
+  for (const decision of Object.values(result.decisions)) {
+    assert.equal(decision.entities, undefined);
+    assert.equal(decision.dataType, undefined);
+    assert.equal(decision.property, undefined);
+    assert.equal(decision.revitParameter, undefined);
+  }
+
+  const valid = await conditionalFixture();
+  valid.document.specifications[0].requirements[0].parameters.value = literal('A');
+  valid.document.specifications[0].requirements[1].cardinality = 'optional';
+  for (const flag of [1, 'true', false]) {
+    const skipped = reviewIdsConditionGroups(valid, { groupIds: ['spec:0'], acknowledgeScope: true, acknowledgeValues: flag, includeOptional: flag });
+    assert.deepEqual(skipped.selectedIds, []);
+    assert.equal(skipped.decisions['spec:0/requirement:0'].acknowledgeValues, undefined);
+    assert.equal(skipped.decisions['spec:0/requirement:1'].includeOptional, undefined);
   }
 });

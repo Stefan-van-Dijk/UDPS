@@ -1,5 +1,5 @@
 function UDPSIdsInterface({ dialog, showDialog, getProject, complete, onModule, sourceMode = () => false, escapeHtml: esc,
-  prepareOptions = {}, loadModule = () => import("./ids-project.mjs?v=studio-ids-2") }) {
+  prepareOptions = {}, loadModule = () => import("./ids-project.mjs?v=studio-ids-3") }) {
   let module;
   let draft;
   let draftSequence = 0;
@@ -182,6 +182,8 @@ function UDPSIdsInterface({ dialog, showDialog, getProject, complete, onModule, 
     const unselected = items.length - selected.length;
     const review = properties.filter(item => !item.direct);
     const pending = properties.filter(item => !item.eligible);
+    const conditionReview = pending.some(item => item.conditions.conditional && !draft.decisions[item.id]?.acknowledgeScope || item.values.constrained && !draft.decisions[item.id]?.acknowledgeValues || item.cardinality === "optional" && !draft.decisions[item.id]?.includeOptional);
+    const ordered = [...pending, ...properties.filter(item => item.eligible)];
     const sources = items.filter(item => item.kind !== "property");
     showDialog(`<form id="ids-project-form" class="ids-project-form" data-ids-draft="${draft.key}" data-dialog-route="ids-project:${draft.mode}"><h2 id="dialog-title">${draft.mode === "new" ? "Werkblad voorbereiden" : "Regels uit IDS"}</h2>
       <p class="dialog-subject">${esc(draft.prepared.document.fileName)}</p>
@@ -190,9 +192,9 @@ function UDPSIdsInterface({ dialog, showDialog, getProject, complete, onModule, 
       ${auditMarkup()}
       ${draft.saved ? '<p><button type="button" class="button" data-action="ids-compare">Nieuwe versie vergelijken</button></p>' : ""}
       ${comparisonMarkup()}
-      ${mappingsAllowed() && pending.length ? `<div class="ids-attention"><strong>${count(pending.length, "eigenschapseis vraagt beoordeling", "eigenschapseisen vragen beoordeling")}</strong><p>Voorwaarden, waarden en handmatige keuzes blijven aan de IDS-bron gekoppeld.</p></div>` : ""}
+      ${mappingsAllowed() && pending.length ? `<div class="ids-attention"><strong>${count(pending.length, "eigenschapseis vraagt beoordeling", "eigenschapseisen vragen beoordeling")}</strong>${conditionReview ? '<p>Beoordeel de toepassingsgroepen gezamenlijk om regels te kunnen kiezen.</p><button type="button" class="button" data-action="ids-conditions">Voorwaarden beoordelen</button>' : '<p>Maak de ontbrekende keuzes bij de onderstaande eisen, of ga verder met de geselecteerde regels. Overige eisen blijven als bron bewaard.</p>'}</div>` : ""}
       <details class="ids-property-list" open><summary>Regels kiezen · ${selected.length} geselecteerd</summary>
-        <div class="ids-proposals">${properties.map(item => `<div class="ids-proposal"><label><input type="checkbox" data-ids-select="${esc(item.id)}"${draft.selected.has(item.id) ? " checked" : ""}${!item.eligible ? " disabled" : ""}><span><strong>${esc(item.property || "Eigenschapsnaam bepalen")}</strong><small>${esc(item.propertySet || "Propertyset bepalen")} · ${esc(item.entities.join(", ") || "IFC-doel bepalen")}</small>${!item.eligible && mappingsAllowed() ? `<small class="review-warning">${esc(item.reasons[0] || "Beoordeling nodig")}</small>` : ""}</span></label>${!item.direct && mappingsAllowed() ? `<button type="button" class="text-button" data-action="ids-review" data-value="${esc(item.id)}">${item.eligible ? "Keuze bekijken" : "Beoordelen"}</button>` : ""}</div>`).join("") || '<p class="small muted">Geen regels direct beschikbaar. Bewaar de IDS als bron.</p>'}</div>
+        <div class="ids-proposals">${ordered.map(item => `<div class="ids-proposal"><label><input type="checkbox" data-ids-select="${esc(item.id)}"${draft.selected.has(item.id) ? " checked" : ""}${!item.eligible ? " disabled" : ""}><span><strong>${esc(item.property || "Eigenschapsnaam bepalen")}</strong><small>${esc(item.propertySet || "Propertyset bepalen")} · ${esc(item.entities.join(", ") || "IFC-doel bepalen")}</small>${!item.eligible && mappingsAllowed() ? `<small class="review-warning">${esc(item.reasons[0] || "Beoordeling nodig")}</small>` : ""}</span></label>${!item.direct && mappingsAllowed() ? `<button type="button" class="text-button" data-action="ids-review" data-value="${esc(item.id)}">${item.eligible ? "Keuze bekijken" : "Beoordelen"}</button>` : ""}</div>`).join("") || '<p class="small muted">Geen regels direct beschikbaar. Bewaar de IDS als bron.</p>'}</div>
       </details>
       ${sources.length ? `<details class="ids-source-info"><summary>${sources.length} andere eisen · broninformatie</summary><ul>${sources.map(item => `<li><strong>${esc(item.specificationName)}</strong> · ${esc(item.kind)}<p>${esc(item.reasons[0])}</p></li>`).join("")}</ul></details>` : ""}
       ${draft.prepared.document.warnings.length ? `<details class="ids-source-info"><summary>Leesrapport · ${count(draft.prepared.document.warnings.length, "opmerking", "opmerkingen")}</summary><ul>${draft.prepared.document.warnings.map(text => `<li>${esc(text)}</li>`).join("")}</ul></details>` : ""}
@@ -220,6 +222,42 @@ function UDPSIdsInterface({ dialog, showDialog, getProject, complete, onModule, 
       ${item.values.constrained ? `<label class="ids-ack"><input type="checkbox" name="acknowledgeValues"${choice.acknowledgeValues ? " checked" : ""}><span>IDS-waarden en waardebeperkingen afzonderlijk controleren; deze koppeling vult of controleert ze niet.</span></label>` : ""}
       ${item.cardinality === "optional" ? `<label class="ids-ack"><input type="checkbox" name="includeOptional"${choice.includeOptional ? " checked" : ""}><span>Deze optionele eigenschap bewust opnemen.</span></label>` : ""}
       <p class="form-error" role="alert" hidden></p></div><div class="dialog-actions"><button type="submit" class="button primary">Keuze vastleggen</button></div></form>`);
+  }
+
+  function conditionGroupsDialog() {
+    if (!draft || draft.manager || draft.owner !== getProject() || sourceMode() || !mappingsAllowed()) return;
+    rememberName();
+    const groups = module.idsConditionGroups(draft.prepared, draft.decisions);
+    const values = groups.reduce((amount, group) => amount + group.valueConstrainedCount, 0);
+    const optional = groups.reduce((amount, group) => amount + group.optionalCount, 0);
+    showDialog(`<form id="ids-conditions-form" data-ids-draft="${draft.key}" data-dialog-route="ids-conditions:${draft.mode}"><h2 id="dialog-title">IDS-voorwaarden beoordelen</h2>
+      <p>De regels worden exportdefinities voor de getoonde IFC-entiteiten. Aanvullende IDS-voorwaarden worden niet door UDPS uitgevoerd.</p>
+      <div class="ids-condition-tools"><span>${count(groups.length, "toepassingsgroep", "toepassingsgroepen")}</span><button type="button" class="text-button" data-action="ids-conditions-all" data-value="all">Alle groepen selecteren</button><button type="button" class="text-button" data-action="ids-conditions-all" data-value="none">Wis selectie</button></div>
+      <div class="ids-condition-groups">${groups.map(group => `<section class="ids-condition-group"><label class="ids-ack"><input type="checkbox" name="ids-condition-group" value="${esc(group.id)}"><span><strong>${esc(group.name)}</strong><small>${esc(group.entities.join(", ") || "IFC-doel nog bepalen")} · ${count(group.count, "eigenschapseis", "eigenschapseisen")}</small></span></label><details class="ids-source-info"><summary>Voorwaarden bekijken</summary><pre class="ids-source-xml">${esc(group.applicabilityXml || "Geen aanvullende toepassingsvoorwaarden.")}</pre>${group.valueConstrainedCount ? `<p>Waardebeperkingen:</p>${group.requirements.map(item => `<details><summary>${esc(item.property || "Eigenschap")}</summary><pre class="ids-source-xml">${esc(item.xml)}</pre></details>`).join("")}` : ""}</details></section>`).join("")}</div>
+      <label class="ids-ack"><input type="checkbox" name="acknowledgeScope"><span>Ik controleer de aanvullende toepassingsvoorwaarden afzonderlijk.</span></label>
+      ${values ? `<label class="ids-ack"><input type="checkbox" name="acknowledgeValues"><span>Ik controleer de waardebeperkingen afzonderlijk (${values} eisen).</span></label>` : ""}
+      ${optional ? `<label class="ids-ack"><input type="checkbox" name="includeOptional"><span>Optionele eigenschappen meenemen (${optional} eisen).</span></label>` : ""}
+      <p class="small muted">Ontbrekende of beperkte namen, datatypes en IFC-doelen blijven een aparte keuze. Revit-parameters vul je in het werkblad in.</p>
+      <p class="form-error" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="button" data-action="ids-back">Terug</button><button type="submit" class="button primary">Keuzes toepassen</button></div></form>`);
+  }
+
+  function selectConditionGroups(value) {
+    if (!draft || draft.manager || draft.owner !== getProject() || sourceMode() || !mappingsAllowed() || !dialog.querySelector("#ids-conditions-form")) return;
+    for (const input of dialog.querySelectorAll('[name="ids-condition-group"]')) input.checked = value === "all";
+  }
+
+  function saveConditionGroups(form) {
+    if (!draft || draft.manager || draft.owner !== getProject() || sourceMode() || !mappingsAllowed() || form.dataset.idsDraft !== draft.key) return;
+    const data = new FormData(form);
+    try {
+      if (data.get("acknowledgeScope") !== "on") throw new Error("Bevestig dat je de toepassingsvoorwaarden afzonderlijk controleert.");
+      const reviewed = module.reviewIdsConditionGroups(draft.prepared, { groupIds: data.getAll("ids-condition-group"), decisions: draft.decisions,
+        acknowledgeScope: true, acknowledgeValues: data.get("acknowledgeValues") === "on", includeOptional: data.get("includeOptional") === "on" });
+      if (!reviewed.selectedIds.length) throw new Error("Geen regels beschikbaar met deze keuzes. Controleer de geselecteerde groepen, voorwaarden en ontbrekende namen.");
+      draft.decisions = reviewed.decisions;
+      for (const id of reviewed.selectedIds) draft.selected.add(id);
+      render({ replace: true });
+    } catch (error) { showError(form, error); }
   }
 
   function rememberName() {
@@ -257,7 +295,7 @@ function UDPSIdsInterface({ dialog, showDialog, getProject, complete, onModule, 
       if (!sourceOnly && !manager && !mappingsAllowed()) throw new Error("De XSD-controle is niet geslaagd. Bewaar deze IDS alleen als bron.");
       const mode = manager ? "add" : draft.mode;
       const baseData = mode === "add" && project ? JSON.parse(UDPSProjectFiles.save(project)) : undefined;
-      const raw = module.createIdsProject(draft.prepared, { name: mode === "new" ? draft.name.trim() || draft.prepared.document.title : undefined, selectedIds: sourceOnly || manager ? [] : draft.selected, decisions: draft.decisions, baseData,
+      const raw = module.createIdsProject(draft.prepared, { name: mode === "new" ? draft.name.trim() || draft.prepared.document.title : undefined, selectedIds: sourceOnly || manager ? [] : [...draft.selected], decisions: draft.decisions, baseData,
         previousDocumentId: draft.comparison && draft.linkPrevious ? draft.comparison.previousId : undefined });
       complete(raw, mode);
     } catch (error) { if (form) showError(form, error); }
@@ -341,6 +379,7 @@ function UDPSIdsInterface({ dialog, showDialog, getProject, complete, onModule, 
     if (form.id === "ids-project-form") { event.preventDefault(); create(); }
     if (form.id === "ids-source-form") { event.preventDefault(); create(true); }
     if (form.id === "ids-requirement-form") { event.preventDefault(); saveRequirement(form); }
+    if (form.id === "ids-conditions-form") { event.preventDefault(); saveConditionGroups(form); }
   });
   dialog.addEventListener("udps:dialog-back", () => {
     cancelRead();
@@ -352,5 +391,5 @@ function UDPSIdsInterface({ dialog, showDialog, getProject, complete, onModule, 
     });
   });
   dialog.addEventListener("close", () => { cancelRead(); draft = undefined; drafts.clear(); dialog.classList.remove("ids-dialog"); });
-  return { newDialog, startNew: name => fileDialog("new", typeof name === "string" ? name.trim() : ""), actions: { "ids-new": () => fileDialog("new"), "ids-add": () => fileDialog(getProject() ? "add" : "new"), "ids-review": reviewRequirement, "ids-back": () => render({ replace: true }), "ids-source-only": () => create(true), "ids-source": id => { void savedSource(id); }, "ids-compare": compareSavedSource, "ids-reuse": reuseDecisions, "ids-example": () => { void example(); } } };
+  return { newDialog, startNew: name => fileDialog("new", typeof name === "string" ? name.trim() : ""), actions: { "ids-new": () => fileDialog("new"), "ids-add": () => fileDialog(getProject() ? "add" : "new"), "ids-review": reviewRequirement, "ids-conditions": conditionGroupsDialog, "ids-conditions-all": selectConditionGroups, "ids-back": () => render({ replace: true }), "ids-source-only": () => create(true), "ids-source": id => { void savedSource(id); }, "ids-compare": compareSavedSource, "ids-reuse": reuseDecisions, "ids-example": () => { void example(); } } };
 }
