@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "Sites/tests",
-  "sourceCommit": "047e7865062dd8827c785183c2af07308ecd5738",
+  "sourceCommit": "0940544f19d5c241dfdf442df8a00bc330fd4fe8",
   "sourceTestsDirty": false,
   "excluded": [
     "studio-werkblad-model.test.cjs"
@@ -34,8 +34,8 @@
     },
     {
       "file": "mapping-rows.test.cjs",
-      "sourceSha256": "985967a31feadc2f52aa1b0b0a4d2e095afc5014bf3b4e3d02836dc7c6d2e86d",
-      "sha256": "e1bda943222600340cbffb692b0a7eb923bc403752a28dd5db2e2752a150b74f"
+      "sourceSha256": "af7beb94de5b21b711545aaa29c2f33d1baa3cf9d7f3ac01673945545da918d5",
+      "sha256": "ff86ab4f139df244fb2d9c1db678513576562d40ea88c48ea33dd177f07cc6a9"
     },
     {
       "file": "project-files.test.cjs",

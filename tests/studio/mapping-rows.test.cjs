@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "../../web/test/mapping-rows.js"), "utf8");
 const model = vm.runInNewContext(`${source}\nUDPSMappingRows;`);
 const adapterSource = readFileSync(path.join(__dirname, "../../web/test/project-files.js"), "utf8");
-const files = vm.runInNewContext(`${adapterSource}\nUDPSProjectFiles;`);
+const files = vm.runInNewContext(`${adapterSource}\nUDPSProjectFiles;`, { structuredClone });
 const plain = value => JSON.parse(JSON.stringify(value));
 const ids = rows => Array.from(rows, row => row.id);
 const rowId = (propertySet, name, kind, parameter) => JSON.stringify([propertySet, name, kind, parameter]);
@@ -310,4 +310,223 @@ test("changed and reset multi-key mappings survive adapter save/open with centra
   assert.deepEqual(Array.from(restored.sourceData.rows, row => row.Custom_note), ["A", "B"]);
   assert.equal(opened.rows[0].override, "LOCAL_A");
   assert.equal(opened.rows[1].override, "LOCAL_B");
+});
+
+
+function nextId(prefix = "created") {
+  let index = 0;
+  return () => `${prefix}-${++index}`;
+}
+
+function groupFor(data, parameter) {
+  return model.build(data).find(group => group.parameter === parameter);
+}
+
+test("a new parameter creates its own all-unchecked subrow without moving existing applications", () => {
+  const original = [application("door"), application("window", { entity: "IfcWindow" })];
+  const data = project(original);
+  const before = JSON.stringify(data);
+  const created = model.createCombination(data, groupFor(data, "BASE").id, " LOCAL ", { createId: nextId() });
+  const local = groupFor(created, "LOCAL");
+  assert.equal(local.isStandard, false);
+  assert.deepEqual(ids(local.applications), ["created-1", "created-2"]);
+  assert.deepEqual(Array.from(local.applications, row => [row.entity, row.active]), [["IfcDoor", false], ["IfcWindow", false]]);
+  assert.deepEqual(ids(groupFor(created, "BASE").applications), ["door", "window"]);
+  assert.equal(created.rows[0], original[0]);
+  assert.equal(created.rows[1], original[1]);
+  assert.equal(created.standards, data.standards);
+  assert.equal(JSON.stringify(data), before);
+});
+
+test("creating more subrows deduplicates variant templates while preserving source and datatype contexts", () => {
+  const a = application("a", { key: "a", sourceIndex: 0, source: "Source A" });
+  const variant = { ...a, id: "variant", override: "OLD", active: false, implicitRevit: true };
+  const b = application("b", { key: "b", sourceIndex: 1, source: "Source B", type: "Real" });
+  const other = application("other", { name: "Height" });
+  const data = project([a, variant, b, other], { a: "BASE", b: "OTHER", width: "BASE" });
+  const created = model.createCombination(data, groupFor(data, "OLD").id, "NEW", { createId: nextId() });
+  const rows = groupFor(created, "NEW").applications;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(Array.from(rows, row => [row.key, row.sourceIndex, row.type, row.source, row.active]), [
+    ["a", 0, "Length", "Source A", false], ["b", 1, "Real", "Source B", false]
+  ]);
+  assert.equal(created.rows.length, data.rows.length + 2);
+  assert.equal(created.rows[3], other);
+});
+
+test("activating an absent cell copies that entity without reassigning the existing parameter", () => {
+  const door = application("door", { override: "LOCAL" });
+  const window = application("window", { entity: "IfcWindow", sourceIndex: 3, source: "Library", classification: "Window" });
+  const data = project([door, window]);
+  const before = JSON.stringify(data);
+  const localId = groupFor(data, "LOCAL").id;
+  const changed = model.activateCombination(data, localId, "IfcWindow", { createId: nextId("added") });
+  assert.equal(changed.rows[0], door);
+  assert.equal(changed.rows[1], window);
+  assert.deepEqual(ids(groupFor(changed, "BASE").applications), ["window"]);
+  const added = changed.rows.find(row => row.id === "added-1");
+  assert.deepEqual(plain(added), { ...window, id: "added-1", override: "LOCAL", implicitRevit: false, active: true });
+  assert.deepEqual(ids(groupFor(changed, "LOCAL").applications), ["door", "added-1"]);
+  assert.equal(JSON.stringify(data), before);
+  assert.equal(model.activateCombination(changed, localId, "IfcWindow", { createId() { throw new Error("must not create"); } }), changed);
+});
+
+test("activating standard, implicit and missing cells retains each target mapping meaning", () => {
+  for (const [standard, implicit, expectedKind] of [["BASE", false, "named"], ["", true, "implicit"], ["", false, "missing"]]) {
+    const data = project([application("local", { override: "LOCAL", implicitRevit: implicit })], { width: standard });
+    const target = model.build(data).find(group => group.parameterKind === expectedKind);
+    const changed = model.activateCombination(data, target.id, "IfcDoor", { createId: nextId() });
+    const added = changed.rows[1];
+    assert.equal(files.parameterOf(changed, added), standard);
+    assert.equal(added.implicitRevit, implicit);
+    assert.equal(added.active, true);
+    assert.equal(groupFor(changed, "LOCAL").applications[0].id, "local");
+  }
+});
+
+test("switching off the last checkbox keeps an independent subrow and its identity", () => {
+  const data = project([application("door")]);
+  const created = model.createCombination(data, groupFor(data, "BASE").id, "LOCAL", { createId: nextId() });
+  const row = groupFor(created, "LOCAL").applications[0];
+  row.active = true;
+  const id = groupFor(created, "LOCAL").id;
+  row.active = false;
+  const local = model.build(created).find(group => group.id === id);
+  assert.equal(local.applications.length, 1);
+  assert.equal(local.applications[0].id, "created-1");
+  assert.equal(local.applications[0].active, false);
+  assert.equal(groupFor(created, "BASE").applications[0].active, true);
+});
+
+test("all-unchecked created subrows survive Studio JSON roundtrips with source and stable IDs", () => {
+  const raw = {
+    version: 1, source: "Source workbook", custom: { keep: true },
+    headers: ["Revit_parameter", "IFC_parameter", "Y/N", "Export_tabblad", "Data_type", "Uniform_id", "Uniform_revit", "Source_uri", "Custom_note", "IfcDoor", "IfcWindow"],
+    rows: [{ Revit_parameter: "BASE", IFC_parameter: "Width", "Y/N": "x", Export_tabblad: "Pset_Test", Data_type: "Length", Uniform_id: "source-a", Uniform_revit: "BASE", Source_uri: "urn:source:a", Custom_note: "keep", IfcDoor: "x", IfcWindow: "x" }]
+  };
+  const opened = files.open(JSON.stringify(raw), "source.json");
+  opened.studioContext = { schema: 1, bookId: "book", basisVersion: null, baseProject: null };
+  const created = model.createCombination(opened, groupFor(opened, "BASE").id, "LOCAL", { createId: nextId() });
+  for (let count = 0, restored = created; count < 2; count++) {
+    restored = files.open(files.save(restored), "saved.json");
+    const local = groupFor(restored, "LOCAL");
+    assert.deepEqual(ids(local.applications), ["created-1", "created-2"]);
+    assert.ok(local.applications.every(row => row.active === false));
+    assert.equal(groupFor(restored, "BASE").applications.length, 2);
+    assert.ok(groupFor(restored, "BASE").applications.every(row => row.active));
+    assert.ok(restored.sourceData.rows.every(row => row.Source_uri === "urn:source:a" && row.Custom_note === "keep"));
+    assert.deepEqual(plain(restored.sourceData.custom), raw.custom);
+    assert.equal(files.exportText(restored).includes("LOCAL"), false);
+  }
+});
+
+test("invalid and duplicate subrows reject atomically and invalid target entities cannot create cells", () => {
+  const data = project([application("door"), application("local", { override: "LOCAL", entity: "IfcWindow" })]);
+  const id = groupFor(data, "BASE").id;
+  const before = JSON.stringify(data);
+  for (const parameter of ["", "  ", "A\tB", "A\nB", "X".repeat(501), undefined, 7, " BASE ", "LOCAL"]) {
+    assert.throws(() => model.createCombination(data, id, parameter, { createId: nextId() }), /Revit-parameter/);
+    assert.equal(JSON.stringify(data), before);
+  }
+  assert.throws(() => model.createCombination(data, "unknown", "NEW", { createId: nextId() }), /bestaat niet meer/);
+  assert.throws(() => model.activateCombination(data, id, "IfcWall", { createId: nextId() }), /IFC-entiteit/);
+  assert.throws(() => model.activateCombination(data, "unknown", "IfcDoor", { createId: nextId() }), /bestaat niet meer/);
+  assert.equal(JSON.stringify(data), before);
+});
+
+test("colliding or invalid generated identities reject without partially adding applications", () => {
+  const data = project([application("door"), application("window", { entity: "IfcWindow" })]);
+  const id = groupFor(data, "BASE").id;
+  const before = JSON.stringify(data);
+  for (const createId of [() => "door", () => "same", () => "", () => 1]) {
+    assert.throws(() => model.createCombination(data, id, "LOCAL", { createId }), /identiteit/);
+    assert.equal(JSON.stringify(data), before);
+  }
+});
+
+test("new and activated subrows work with frozen input without mutating source records", () => {
+  const rows = Object.freeze([Object.freeze(application("door", { override: "LOCAL" })), Object.freeze(application("window", { entity: "IfcWindow" }))]);
+  const data = Object.freeze({ rows, standards: Object.freeze({ width: "BASE" }), sourceData: Object.freeze({ retained: true }) });
+  const created = model.createCombination(data, groupFor(data, "BASE").id, "NEW", { createId: nextId() });
+  const activated = model.activateCombination(data, groupFor(data, "LOCAL").id, "IfcWindow", { createId: nextId() });
+  assert.equal(created.sourceData, data.sourceData);
+  assert.equal(activated.sourceData, data.sourceData);
+  assert.equal(created.rows[0], data.rows[0]);
+  assert.equal(activated.rows[1], data.rows[1]);
+  assert.equal(data.rows.length, 2);
+  assert.equal(data.rows[0].override, "LOCAL");
+});
+
+
+test("activating an absent cell can restrict templates to the selected source context", () => {
+  const data = project([
+    application("local", { key: "a", override: "LOCAL" }),
+    application("source-a-window", { key: "a", entity: "IfcWindow", sourceIndex: 0, source: "A" }),
+    application("source-b-window", { key: "b", entity: "IfcWindow", sourceIndex: 1, source: "B" })
+  ], { a: "BASE", b: "OTHER" });
+  const groupId = groupFor(data, "LOCAL").id;
+  const changed = model.activateCombination(data, groupId, "IfcWindow", { createId: nextId(), templateIds: ["source-a-window"] });
+  const local = groupFor(changed, "LOCAL");
+  assert.deepEqual(ids(local.applications), ["local", "created-1"]);
+  assert.equal(local.applications[1].source, "A");
+  assert.equal(local.applications[1].key, "a");
+  assert.deepEqual(ids(groupFor(changed, "OTHER").applications), ["source-b-window"]);
+  assert.throws(() => model.activateCombination(data, groupId, "IfcWindow", { createId: nextId(), templateIds: [] }), /IFC-entiteit/);
+});
+
+test("new named subrows preserve an implicit baseline without introducing a missing baseline", () => {
+  const data = project([application("implicit", { implicitRevit: true })], { width: "" });
+  const changed = model.createCombination(data, model.build(data)[0].id, "LOCAL", { createId: nextId() });
+  assert.deepEqual(Array.from(model.build(changed), group => [group.parameterKind, group.parameter]), [["implicit", ""], ["named", "LOCAL"]]);
+  assert.equal(changed.rows[1].implicitRevit, true);
+});
+
+test("adding subrows after save/reopen grows linearly without duplicating one source context", () => {
+  const raw = {
+    version: 1,
+    headers: ["Revit_parameter", "IFC_parameter", "Y/N", "Export_tabblad", "Data_type", "Uniform_id", "Uniform_revit", "Custom_note", "IfcDoor"],
+    rows: [{ Revit_parameter: "BASE", IFC_parameter: "Width", "Y/N": "x", Export_tabblad: "Pset_Test", Data_type: "Length", Uniform_id: "source-a", Uniform_revit: "BASE", Custom_note: "same original source", IfcDoor: "x" }]
+  };
+  let data = files.open(JSON.stringify(raw), "source.json");
+  data.studioContext = { schema: 1, bookId: "book", basisVersion: null, baseProject: null };
+  const createId = nextId();
+  for (const [index, parameter] of ["LOCAL", "NEXT", "THIRD"].entries()) {
+    data = model.createCombination(data, groupFor(data, "BASE").id, parameter, { createId });
+    assert.equal(groupFor(data, parameter).applications.length, 1);
+    assert.equal(data.rows.length, index + 2);
+    data = files.open(files.save(data), "saved.json");
+    assert.equal(data.rows.length, index + 2);
+    assert.ok(model.build(data).every(group => group.applications.length === 1));
+  }
+  data.rows.forEach(row => { row.active = files.parameterOf(data, row) === "THIRD"; });
+  const exported = files.exportText(data);
+  assert.equal(exported.split("\r\n").filter(line => line === "\tWidth\tLength\tTHIRD").length, 1);
+});
+
+test("raw source evidence distinguishes genuine contexts while variant projection columns do not", () => {
+  const common = { Uniform_id: "shared", Source_uri: "urn:source:shared", Custom_note: "A", Revit_parameter: "BASE", "Y/N": "x", IfcDoor: "x" };
+  const data = project([
+    application("a", { sourceIndex: 0 }),
+    application("a-variant", { sourceIndex: 1, override: "OLD", active: false }),
+    application("b", { sourceIndex: 2 }),
+    application("missing-evidence", { sourceIndex: 3 })
+  ]);
+  data.sourceData = { rows: [common, { ...common, Revit_parameter: "OLD", "Y/N": "", Studio_application_ids: '{"IfcDoor":"a-variant"}' }, { ...common, Custom_note: "B" }] };
+  const changed = model.createCombination(data, groupFor(data, "BASE").id, "NEW", { createId: nextId() });
+  const rows = groupFor(changed, "NEW").applications;
+  assert.equal(rows.length, 3);
+  assert.deepEqual(Array.from(rows, row => row.sourceIndex), [0, 2, 3]);
+});
+
+test("deduplication retains differing IDS and library evidence and unknown source indices", () => {
+  for (const [field, a, b] of [
+    ["IDS_requirements", '[{"documentId":"A","requirementId":"r1"}]', '[{"documentId":"A","requirementId":"r2"}]'],
+    ["Source_dictionary", "urn:udps:library:A", "urn:udps:library:B"],
+    ["Source_version", "1", "2"]
+  ]) {
+    const data = project([application("a", { sourceIndex: 0 }), application("b", { sourceIndex: 1 }), application("unknown-a", { sourceIndex: 2 }), application("unknown-b", { sourceIndex: 3 })]);
+    data.sourceData = { rows: [{ [field]: a }, { [field]: b }] };
+    const changed = model.createCombination(data, groupFor(data, "BASE").id, "NEW", { createId: nextId() });
+    assert.deepEqual(Array.from(groupFor(changed, "NEW").applications, row => row.sourceIndex), [0, 1, 2, 3]);
+  }
 });

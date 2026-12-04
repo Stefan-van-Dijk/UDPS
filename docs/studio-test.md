@@ -1,5 +1,40 @@
 # UDPS Studio in de testsubmap
 
+## Gewone tabelvinkjes en blijvende subregels
+
+Lege toegestane IFC-cellen zijn gewone vinkjes. Aanvinken gebruikt de parameter
+van de bestaande rij; er verschijnt geen parameterdialoog en een andere regel
+wordt niet verplaatst. Uitvinken wijzigt alleen de exportkeuze. Nieuwe subregels
+maak je links met de plusknop: alleen een parameternaam is nodig. De subregel
+begint met alle vinkjes uit en blijft bewaard totdat je hem expliciet verwijdert.
+
+De bestaande bronbeperkingen blijven gelden. Meerdere actieve parameters voor
+hetzelfde exportdoel blijven via de bestaande probleemcontrole zichtbaar.
+
+Bron: Sites v38, commit `0940544f19d5c241dfdf442df8a00bc330fd4fe8`.
+524 repositorytests en syntax/assets/rootisolatie slagen, zonder overgeslagen
+tests. Veertien nieuwe modelregressies dekken onder andere lege subregels,
+bronfilters, stabiele identiteiten en herhaald toevoegen na JSON save/open.
+Een afzonderlijke review vond dubbele templates na bewaren/heropenen; de fout
+is gereproduceerd en hersteld met deduplicatie op oorspronkelijke broninhoud.
+Verschillende echte broncontexten en ontbrekend bronbewijs blijven gescheiden.
+
+Werkelijk bediend op het gepubliceerde klikmodel v38, desktop 1363 × 936:
+lege cel aanvinken zonder dialoog; weer uitvinken; links een subregel maken
+zonder toepassingsselectie; laatste vinkje aan/uit; een nieuwe subregelcel met
+de spatiebalk aan/uit. De subregel bleef zichtbaar, de oorspronkelijke
+standaardkeuze bleef behouden en het uiteindelijke tabelbeeld is bekeken.
+
+Bewijsgrens: in de oorspronkelijke v37 bleef de subregel bij een gewone laatste
+exportklik al staan; die gemelde verwijdering is niet afzonderlijk
+gereproduceerd. De oude parameterkeuzeroute kon de laatste toepassing wel uit
+een combinatie verplaatsen. De nieuwe celroute doet dat niet. JSON-behoud is
+via de echte adapter automatisch gecontroleerd. De beschikbare cloudbrowser
+meldde al vóór de wijziging onleesbare bestaande IndexedDB-opslag; daarom geldt
+deze browserproef niet als bewijs van werkruimteherstel na herladen. Geen nieuwe
+Windows/Revit-, telefoon- of screenreadercontrole. GitHub-publicatie en de
+daaropvolgende live hercontrole worden afzonderlijk bevestigd.
+
 ## Correctie: nieuw project uit een voorwaardelijke IDS
 
 Een geldige IDS met uitsluitend voorwaardelijke eigenschapseisen kon in de

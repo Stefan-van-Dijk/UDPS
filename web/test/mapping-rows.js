@@ -97,5 +97,73 @@ const UDPSMappingRows = (() => {
     return { ...project, rows };
   }
 
-  return { build, changeParameter };
+  // Save/open may split one source row across several parameter/export variants.
+  // Its address changes, while original source evidence and application fields do not.
+  const projectedColumns = new Set(["Revit_parameter", "IFC_parameter", "Y/N", "Export_tabblad", "Data_type", "Mapping_pending", "Uniform_name", "Uniform_revit", "Uniform_property", "Uniform_propertyset", "Uniform_datatype", "Classification", "Studio_application_ids"]);
+  function canonical(value) {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+    return value;
+  }
+
+  function uniqueTemplates(project, rows) {
+    const templates = new Map();
+    for (const row of rows) {
+      const metadata = Object.fromEntries(Object.keys(row).sort()
+        .filter(key => !["id", "override", "active", "implicitRevit"].includes(key))
+        .map(key => [key, row[key]]));
+      const original = Number.isInteger(row.sourceIndex) ? project.sourceData?.rows?.[row.sourceIndex] : undefined;
+      let evidence = null;
+      if (original && typeof original === "object" && !Array.isArray(original)) {
+        delete metadata.sourceIndex;
+        evidence = Object.fromEntries(Object.entries(original).filter(([key]) =>
+          !projectedColumns.has(key) && !(key.startsWith("Ifc") && !key.includes("_"))));
+      }
+      const key = JSON.stringify(canonical([metadata, evidence]));
+      if (!templates.has(key)) templates.set(key, row);
+    }
+    return [...templates.values()];
+  }
+
+  function appendCombination(project, group, templates, active, createId) {
+    const usedIds = new Set(project.rows.map(row => row.id));
+    const rows = uniqueTemplates(project, templates).map(template => {
+      const id = createId();
+      if (typeof id !== "string" || !id || id.length > 500 || usedIds.has(id)) {
+        throw new Error("De nieuwe regel heeft geen unieke, geldige identiteit.");
+      }
+      usedIds.add(id);
+      return {
+        ...template, id, active,
+        override: group.parameter === text(project.standards?.[template.key]) ? null : group.parameter,
+        implicitRevit: group.parameterKind === "named" ? Boolean(template.implicitRevit) : group.parameterKind === "implicit"
+      };
+    });
+    return { ...project, rows: [...project.rows, ...rows] };
+  }
+
+  function createCombination(project, groupId, parameter, { createId = () => `own-${crypto.randomUUID()}` } = {}) {
+    const groups = build(project);
+    const group = groups.find(item => item.id === groupId);
+    if (!group) throw new Error("Deze regel bestaat niet meer. Open de tabel opnieuw.");
+    if (typeof parameter !== "string" || !parameter.trim() || parameter.length > 500 || /[\t\r\n]/.test(parameter)) {
+      throw new Error("Vul een Revit-parameter van maximaal 500 tekens in, zonder tabs of regeleinden.");
+    }
+    const value = parameter.trim();
+    const id = mappingId(group.propertySet, group.name, "named", value);
+    if (groups.some(item => item.id === id)) throw new Error("Deze Revit-parameter heeft al een regel bij deze IFC-eigenschap.");
+    return appendCombination(project, { parameter: value, parameterKind: "named" }, group.familyApplications, false, createId);
+  }
+
+  function activateCombination(project, groupId, entity, { createId = () => `own-${crypto.randomUUID()}`, templateIds } = {}) {
+    const group = build(project).find(item => item.id === groupId);
+    if (!group) throw new Error("Deze regel bestaat niet meer. Open de tabel opnieuw.");
+    if (group.allApplications.some(row => row.entity === entity)) return project;
+    const selected = templateIds === undefined ? null : new Set(templateIds);
+    const templates = group.familyApplications.filter(row => row.entity === entity && (!selected || selected.has(row.id)));
+    if (!templates.length) throw new Error("Deze IFC-entiteit komt niet voor bij deze eigenschap.");
+    return appendCombination(project, group, templates, true, createId);
+  }
+
+  return { build, changeParameter, createCombination, activateCombination };
 })();
