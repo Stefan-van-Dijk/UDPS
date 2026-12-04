@@ -603,6 +603,15 @@
     </label>`;
   }
 
+  function emptyCombinationCheckbox(group, entity) {
+    const subject = `${group.name} · ${group.parameterKind === "named" ? group.parameter : group.parameterKind === "implicit" ? "IFC-naam" : "parameter ontbreekt"} op ${entity}`;
+    return `<label class="export-cell" title="Inschakelen voor export">
+      <input type="checkbox" id="${escapeHtml(JSON.stringify(["export-combination", group.id, entity]))}"
+        data-combination-activate="${escapeHtml(JSON.stringify([group.id, entity]))}"
+        aria-label="Actief in export voor ${escapeHtml(subject)}">
+    </label>`;
+  }
+
   function matrixMarkup(sections, issues) {
     const hasGroupExport = sections.some(section => section.properties.some(group => group.applications.length > 1));
     const rowIssues = Map.groupBy(issues.flatMap(issue => issue.rows.map(row => ({ id: row.id, message: issue.message }))), item => item.id);
@@ -637,7 +646,7 @@
         return `<td class="matrix-entity" data-entity="${escapeHtml(code)}">${rows ? matrixCombinationCell(group, rows, rowIssues, code)
           : group.allApplications.some(row => row.entity === code) ? '<span class="matrix-unmatched">Buiten filter</span>'
           : ruleFields(group).linked && !group.familyApplications.some(row => row.entity === code) ? '<span class="empty-dash" title="Niet opgenomen in de bron" aria-label="Niet opgenomen in de bron">—</span>'
-          : `<button type="button" class="cell-button matrix-add" data-action="assign-combination" data-value="${escapeHtml(JSON.stringify([group.id, code]))}" aria-label="Revit parameter gebruiken voor ${escapeHtml(group.name)} op ${escapeHtml(code)}" title="Deze Revit parameter gebruiken op ${escapeHtml(code)}"><span class="empty-dash" aria-hidden="true">—</span>${icon("plus", "empty-plus")}</button>`}</td>`;
+          : emptyCombinationCheckbox(group, code)}</td>`;
       }).join("")}
     </tr>`;
   }
@@ -1459,6 +1468,15 @@
   function combinationDialog(id, { create = false, entity = "" } = {}) {
     const group = findCombination(id);
     if (!group) return;
+    if (create) {
+      showDialog(`<form id="create-combination" data-combination="${escapeHtml(id)}">
+        <h2 id="dialog-title">Afwijkende Revit parameter</h2>
+        <p class="dialog-subject">${escapeHtml(group.propertySet)} · ${escapeHtml(group.name)}</p>
+        <div class="dialog-fields"><label class="field">Revit parameter<input name="parameter" required maxlength="500" placeholder="Parameternaam"></label>
+          <p class="form-error" role="alert" hidden></p></div>
+        ${buttonRow("Subregel toevoegen")}</form>`);
+      return;
+    }
     const visible = new Set(filteredRows().map(row => row.id));
     const rows = (create || entity ? group.familyApplications : group.applications)
       .filter(row => visible.has(row.id) && (!entity || row.entity === entity));
@@ -1510,12 +1528,52 @@
     if (entity) linkRuleEntity(id, entity); else entityPicker(id);
   }
 
-  function assignCombination(value) {
-    const [id, entity] = JSON.parse(value);
+  function createCombination(form) {
+    try {
+      const before = new Set(state.project.rows.map(row => row.id));
+      state.project = UDPSMappingRows.createCombination(state.project, form.dataset.combination,
+        String(new FormData(form).get("parameter")).trim(), { createId: () => `own-${crypto.randomUUID()}` });
+      const added = state.project.rows.find(row => !before.has(row.id));
+      state.revised = true;
+      state.editor = null;
+      dialog.close();
+      render();
+      if (added) focusCombinationForApplication(added.id);
+      message("Subregel toegevoegd.");
+    } catch (failure) {
+      const error = form.querySelector(".form-error");
+      error.textContent = failure.message;
+      error.hidden = false;
+    }
+  }
+
+  function activateCombination(input) {
+    const [id, entity] = JSON.parse(input.dataset.combinationActivate);
     const group = findCombination(id);
-    if (!group) return;
-    if (group.familyApplications.some(row => row.entity === entity)) combinationDialog(id, { entity });
-    else linkRuleEntity(id, entity);
+    if (!group || !input.checked) return;
+    try {
+      if (group.familyApplications.some(row => row.entity === entity)) {
+        const templateIds = state.sourceRuleFilter ? group.familyApplications.filter(row =>
+          UDPSRuleFields.origin(state.project, row).origins.some(origin => sourceKey(origin) === state.sourceRuleFilter)
+        ).map(row => row.id) : undefined;
+        state.project = UDPSMappingRows.activateCombination(state.project, id, entity,
+          { createId: () => `own-${crypto.randomUUID()}`, templateIds });
+        state.revised = true;
+        render();
+        document.getElementById(input.id)?.focus({ preventScroll: true });
+        message(`${entity} ingeschakeld voor export.`);
+      } else {
+        const fields = ruleFields(group);
+        if (fields.linked) throw new Error("De IFC-entiteiten van deze regel volgen de bron.");
+        if (fields.mixedTypes) throw new Error("Kies eerst één datatype voor de regel.");
+        linkRuleEntity(id, entity);
+        document.getElementById(input.id)?.focus({ preventScroll: true });
+      }
+    } catch (failure) {
+      render();
+      document.getElementById(input.id)?.focus({ preventScroll: true });
+      message(failure.message);
+    }
   }
 
   function applicationDialog(id, create = false, targetEntity = "", combination = null) {
@@ -2052,7 +2110,6 @@
     "edit-combination": id => combinationDialog(id),
     "new-combination": id => combinationDialog(id, { create: true }),
     "reset-combination": () => applyCombination(dialog.querySelector("#edit-combination"), true),
-    "assign-combination": assignCombination,
     "add-combination-application": id => addCombinationApplication(id),
     "remove-combination"(id) { const group = findCombination(id); if (group) removeDialog(group.allApplications.map(row => row.id), "Regel"); },
     "expand-combination"(id) {
@@ -2160,6 +2217,10 @@
   });
   root.addEventListener("change", event => {
     const input = event.target;
+    if (input.dataset.combinationActivate !== undefined) {
+      activateCombination(input);
+      return;
+    }
     if (input.dataset.ruleType !== undefined) {
       const group = findCombination(input.dataset.ruleType);
       if (!group) return;
@@ -2251,6 +2312,7 @@
     }
     if (form.id === "add-property-form") addRowFromForm(form);
     if (form.id === "edit-application-fields") applyApplicationFields(form);
+    if (form.id === "create-combination") createCombination(form);
     if (form.id === "edit-combination") applyCombination(form);
     if (form.id === "edit-combination-standards") {
       const keys = JSON.parse(form.dataset.keys);
